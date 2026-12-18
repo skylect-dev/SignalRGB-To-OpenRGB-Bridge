@@ -1,4 +1,4 @@
-// OpenRGB Bridge Relay (Version 0.5-sync)
+// OpenRGB Bridge Relay (Version 0.6-sync)
 // ---------------------------------------------------------------------------
 // Companion service plugin for the OpenRGB Bridge addon on SignalRGB 2.5.86+.
 // Problem: "@SignalRGB/tcp" is unavailable in the device script context.
@@ -16,7 +16,7 @@ import tcp from "@SignalRGB/tcp";
 import udp from "@SignalRGB/udp";
 
 export function Name() { return "OpenRGB Bridge Relay"; }
-export function Version() { return "0.5-sync"; }
+export function Version() { return "0.6-sync"; }
 export function Type() { return "network"; }
 export function Publisher() { return "OpenRGB Bridge (Patch)"; }
 export function Size() { return [1, 1]; }
@@ -193,7 +193,7 @@ ByteReader.prototype.skip = function (count) {
 
 function parseMode(reader, protocolVersion) {
 	reader.string(); // name
-	reader.skip(4 * 5); // value, flags, speedMin, speedMax
+	reader.skip(4 * 4); // value, flags, speedMin, speedMax
 	if (protocolVersion >= 3) {
 		reader.skip(4 * 2); // brightnessMin, brightnessMax
 	}
@@ -423,12 +423,9 @@ export function DiscoveryService() {
 				}
 				self.dropTcp();
 			};
-			// Event names differ across SignalRGB versions; bind both variants.
 			const bindings = [
 				["connection", onUp],
-				["connected", onUp],
 				["close", onDown],
-				["disconnected", onDown],
 				["error", function (err, msg) {
 					rlog("TCP error: " + String(msg || err));
 					onDown();
@@ -529,6 +526,7 @@ export function DiscoveryService() {
 				};
 			}
 			this.udpSocket.write(payload, endpoint.host || RELAY_HOST, endpoint.port);
+			rlogOnce("sent-z-" + deviceIndex + "-" + endpoint.port, "Sent " + payload.z.length + " zone(s) to bridge at " + (endpoint.host || RELAY_HOST) + ":" + endpoint.port + ".");
 		} catch (e) {
 			rlog("Failed to send zone metadata to device #" + deviceIndex + ": " + String(e));
 		}
@@ -649,6 +647,7 @@ export function DiscoveryService() {
 
 		if (message.t === "q") {
 			// Metadata query from OpenRGBBridge.js
+			rlogOnce("recv-q-" + index, "Received zone query from bridge for OpenRGB device #" + index + ".");
 			if (this.zoneCache[index]) {
 				this.sendZonesToEndpoint(index, this.zoneCache[index]);
 			}
