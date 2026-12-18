@@ -1611,7 +1611,7 @@ function setCustomModesForState(client, state) {
 function buildSignalRgbLayout(controllerData) {
 	const zones = controllerData.zones || [];
 	logFromDevice("Layout for " + (controllerData.name || controllerData.id) + ": " + zones.length + " zone(s) [" + zones.map(function (z) {
-		return (z.name || "?") + " type" + z.type + (z.matrix && z.matrix.width > 0 ? " matrix " + z.matrix.width + "x" + z.matrix.height : " linear");
+		return (z.name || "?") + " type" + z.type + (z.segments && z.segments.length > 0 ? " (" + z.segments.length + " segments)" : " linear");
 	}).join(", ") + "]");
 	const state = {
 		openrgbIndex: controllerData.openrgbIndex,
@@ -1622,26 +1622,51 @@ function buildSignalRgbLayout(controllerData) {
 		lastFrameSignature: ""
 	};
 
-	if (zones.length > 1) {
+	const hasSegments = zones.some(function (z) { return z.segments && z.segments.length > 0; });
+
+	if (zones.length > 1 || hasSegments) {
 		let ledOffset = 0;
 		for (let zoneIndex = 0; zoneIndex < zones.length; zoneIndex++) {
 			const zone = zones[zoneIndex];
-			const map = buildZoneLedMap(controllerData, zone, ledOffset);
-			ledOffset += map.count;
+			const zoneCount = getZoneLedCount(zone);
 
-			if (map.count <= 0) {
-				continue;
+			if (zone.segments && zone.segments.length > 0) {
+				const sortedSegs = zone.segments.slice().sort(function (a, b) {
+					return (a.startIndex || 0) - (b.startIndex || 0);
+				});
+				for (let s = 0; s < sortedSegs.length; s++) {
+					const seg = sortedSegs[s];
+					const segCount = seg.ledsCount || 0;
+					if (segCount <= 0) {
+						continue;
+					}
+					const segZone = { name: seg.name, type: seg.type, ledsCount: segCount };
+					const map = buildZoneLedMap(controllerData, segZone, ledOffset + (seg.startIndex || 0));
+					const subdeviceId = controllerData.id + "_" + sanitizeId((zone.name || ("Zone" + zoneIndex)) + "_" + (seg.name || ("Seg" + s)));
+					device.createSubdevice(subdeviceId);
+					device.setSubdeviceName(subdeviceId, (zone.name ? zone.name + " - " : "") + (seg.name || ("Segment " + (s + 1))));
+					device.setSubdeviceSize(subdeviceId, map.width, map.height);
+					device.setSubdeviceLeds(subdeviceId, map.names, map.positions);
+					state.subdeviceMaps.push({
+						id: subdeviceId,
+						positions: map.positions
+					});
+				}
+			} else {
+				const map = buildZoneLedMap(controllerData, zone, ledOffset);
+				if (map.count > 0) {
+					const subdeviceId = controllerData.id + "_" + sanitizeId(zone.name || ("Zone " + zoneIndex));
+					device.createSubdevice(subdeviceId);
+					device.setSubdeviceName(subdeviceId, zone.name || ("Zone " + (zoneIndex + 1)));
+					device.setSubdeviceSize(subdeviceId, map.width, map.height);
+					device.setSubdeviceLeds(subdeviceId, map.names, map.positions);
+					state.subdeviceMaps.push({
+						id: subdeviceId,
+						positions: map.positions
+					});
+				}
 			}
-
-			const subdeviceId = controllerData.id + "_" + sanitizeId(zone.name || ("Zone " + zoneIndex));
-			device.createSubdevice(subdeviceId);
-			device.setSubdeviceName(subdeviceId, zone.name || ("Zone " + (zoneIndex + 1)));
-			device.setSubdeviceSize(subdeviceId, map.width, map.height);
-			device.setSubdeviceLeds(subdeviceId, map.names, map.positions);
-			state.subdeviceMaps.push({
-				id: subdeviceId,
-				positions: map.positions
-			});
+			ledOffset += zoneCount;
 		}
 
 		device.SetIsSubdeviceController(true);
