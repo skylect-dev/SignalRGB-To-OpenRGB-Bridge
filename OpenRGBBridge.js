@@ -1,4 +1,4 @@
-// VERSION 3: In SignalRGB 2.5.86 ist "@SignalRGB/tcp" im Geraete-Kontext nicht verfuegbar
+﻿// VERSION 3: In SignalRGB 2.5.86 ist "@SignalRGB/tcp" im Geraete-Kontext nicht verfuegbar
 // ("@SignalRGB/tcp#module unavailable"). Ein fester Import laesst dort das ganze Skript
 // scheitern. Darum: UDP (laeuft in beiden Kontexten, siehe andere 2.5.8x-Addons) fest
 // importieren, TCP nur im Dienst-Kontext nachladen. Das Geraet schickt seine Farben per
@@ -78,11 +78,23 @@ export function DefaultPosition() { return [0, 70]; }
 export function DefaultScale() { return 1.0; }
 
 export function ControllableParameters() {
-	return [
-		{ property: "shutdownColor", group: "lighting", label: "Shutdown Color", min: "0", max: "360", type: "color", default: "#009bde" },
-		{ property: "LightingMode", group: "lighting", label: "Lighting Mode", type: "combobox", values: ["Canvas", "Forced"], default: "Canvas" },
-		{ property: "forcedColor", group: "lighting", label: "Forced Color", min: "0", max: "360", type: "color", default: "#009bde" }
-	];
+return [
+{ property: "shutdownColor", group: "lighting", label: "Shutdown Color", min: "0", max: "360", type: "color", default: "#009bde" },
+{ property: "LightingMode", group: "lighting", label: "Lighting Mode", type: "combobox", values: ["Canvas", "Forced"], default: "Canvas" },
+{ property: "forcedColor", group: "lighting", label: "Forced Color", min: "0", max: "360", type: "color", default: "#009bde" },
+{ property: "zoneSplits", group: "settings", label: "Zone Splits (Zone:a,b; Zone2:c,d)", type: "textfield", default: "" }
+];
+}
+
+export function onzoneSplitsChanged() {
+if (typeof controller === "undefined" || !controller) {
+return;
+}
+const stateKey = getRenderStateKey(controller);
+const previousState = renderStates[stateKey];
+clearExistingSubdevices(previousState);
+renderStates[stateKey] = buildSignalRgbLayout(controller);
+dbg("Zone splits updated for " + stateKey + ".");
 }
 
 const SETTINGS_GROUP = "General";
@@ -1608,77 +1620,205 @@ function setCustomModesForState(client, state) {
 	}
 }
 
+// ---------------------------------------------------------------------------
+// Custom Zone Splits (Settings tab "zoneSplits" textfield)
+// Format: "ZoneName:a,b; 2:c,d" (case-insensitive zone name or 1-based index)
+// ---------------------------------------------------------------------------
+function parseZoneSplits(raw) {
+const result = {};
+const text = String(raw || "").trim();
+if (!text) {
+return result;
+}
+
+const entries = text.split(";");
+for (let i = 0; i < entries.length; i++) {
+const entry = entries[i].trim();
+if (!entry) {
+continue;
+}
+const colonIndex = entry.indexOf(":");
+if (colonIndex <= 0) {
+continue;
+}
+const key = entry.substring(0, colonIndex).trim().toLowerCase();
+const countsRaw = entry.substring(colonIndex + 1).trim();
+if (!key || !countsRaw) {
+continue;
+}
+
+const parts = countsRaw.split(",");
+const counts = [];
+let valid = true;
+for (let j = 0; j < parts.length; j++) {
+const n = parseInt(parts[j].trim(), 10);
+if (isNaN(n) || n <= 0) {
+valid = false;
+break;
+}
+counts.push(n);
+}
+if (valid && counts.length > 0) {
+result[key] = counts;
+}
+}
+
+return result;
+}
+
+function findCustomSplitForZone(splitsMap, zone, zoneIndex) {
+if (!splitsMap) {
+return null;
+}
+const zoneName = zone && zone.name ? String(zone.name).trim().toLowerCase() : "";
+if (zoneName && Object.prototype.hasOwnProperty.call(splitsMap, zoneName)) {
+return splitsMap[zoneName];
+}
+const oneBasedKey = String(zoneIndex + 1);
+if (Object.prototype.hasOwnProperty.call(splitsMap, oneBasedKey)) {
+return splitsMap[oneBasedKey];
+}
+return null;
+}
+
+function sumArray(values) {
+let total = 0;
+for (let i = 0; i < values.length; i++) {
+total += values[i];
+}
+return total;
+}
+
+function clearExistingSubdevices(previousState) {
+if (!previousState || !previousState.subdeviceMaps || previousState.subdeviceMaps.length === 0) {
+return;
+}
+for (let i = 0; i < previousState.subdeviceMaps.length; i++) {
+const subId = previousState.subdeviceMaps[i] && previousState.subdeviceMaps[i].id;
+if (!subId) {
+continue;
+}
+try {
+if (typeof device !== "undefined" && device && typeof device.removeSubdevice === "function") {
+device.removeSubdevice(subId);
+}
+} catch (_) {
+}
+}
+}
+
 function buildSignalRgbLayout(controllerData) {
-	const zones = controllerData.zones || [];
-	logFromDevice("Layout for " + (controllerData.name || controllerData.id) + ": " + zones.length + " zone(s) [" + zones.map(function (z) {
-		return (z.name || "?") + " type" + z.type + (z.segments && z.segments.length > 0 ? " (" + z.segments.length + " segments)" : " linear");
-	}).join(", ") + "]");
-	const state = {
-		openrgbIndex: controllerData.openrgbIndex,
-		customModeSet: false,
-		ledPositions: [],
-		subdeviceMaps: [],
-		lastFrameSignatures: {},
-		lastFrameSignature: ""
-	};
+const zones = controllerData.zones || [];
+const rawSplits = typeof zoneSplits !== "undefined" ? zoneSplits : "";
+const splitsMap = parseZoneSplits(rawSplits);
 
-	const hasSegments = zones.some(function (z) { return z.segments && z.segments.length > 0; });
+logFromDevice("Layout for " + (controllerData.name || controllerData.id) + ": " + zones.length + " zone(s) [" + zones.map(function (z, idx) {
+return (idx + 1) + ":" + (z.name || "?") + " type" + z.type + " (" + getZoneLedCount(z) + " LEDs" + (z.segments && z.segments.length > 0 ? ", " + z.segments.length + " segments" : "") + ")";
+}).join(", ") + "]");
 
-	if (zones.length > 1 || hasSegments) {
-		let ledOffset = 0;
-		for (let zoneIndex = 0; zoneIndex < zones.length; zoneIndex++) {
-			const zone = zones[zoneIndex];
-			const zoneCount = getZoneLedCount(zone);
+const state = {
+openrgbIndex: controllerData.openrgbIndex,
+customModeSet: false,
+ledPositions: [],
+subdeviceMaps: [],
+lastFrameSignatures: {},
+lastFrameSignature: ""
+};
 
-			if (zone.segments && zone.segments.length > 0) {
-				const sortedSegs = zone.segments.slice().sort(function (a, b) {
-					return (a.startIndex || 0) - (b.startIndex || 0);
-				});
-				for (let s = 0; s < sortedSegs.length; s++) {
-					const seg = sortedSegs[s];
-					const segCount = seg.ledsCount || 0;
-					if (segCount <= 0) {
-						continue;
-					}
-					const segZone = { name: seg.name, type: seg.type, ledsCount: segCount };
-					const map = buildZoneLedMap(controllerData, segZone, ledOffset + (seg.startIndex || 0));
-					const subdeviceId = controllerData.id + "_" + sanitizeId((zone.name || ("Zone" + zoneIndex)) + "_" + (seg.name || ("Seg" + s)));
-					device.createSubdevice(subdeviceId);
-					device.setSubdeviceName(subdeviceId, (zone.name ? zone.name + " - " : "") + (seg.name || ("Segment " + (s + 1))));
-					device.setSubdeviceSize(subdeviceId, map.width, map.height);
-					device.setSubdeviceLeds(subdeviceId, map.names, map.positions);
-					state.subdeviceMaps.push({
-						id: subdeviceId,
-						positions: map.positions
-					});
-				}
-			} else {
-				const map = buildZoneLedMap(controllerData, zone, ledOffset);
-				if (map.count > 0) {
-					const subdeviceId = controllerData.id + "_" + sanitizeId(zone.name || ("Zone " + zoneIndex));
-					device.createSubdevice(subdeviceId);
-					device.setSubdeviceName(subdeviceId, zone.name || ("Zone " + (zoneIndex + 1)));
-					device.setSubdeviceSize(subdeviceId, map.width, map.height);
-					device.setSubdeviceLeds(subdeviceId, map.names, map.positions);
-					state.subdeviceMaps.push({
-						id: subdeviceId,
-						positions: map.positions
-					});
-				}
-			}
-			ledOffset += zoneCount;
-		}
+const hasSegments = zones.some(function (z) { return z.segments && z.segments.length > 0; });
+const hasValidCustomSplit = zones.some(function (z, idx) {
+const customSplit = findCustomSplitForZone(splitsMap, z, idx);
+return customSplit && sumArray(customSplit) === getZoneLedCount(z);
+});
 
-		device.SetIsSubdeviceController(true);
-		return state;
-	}
+if (zones.length > 1 || hasSegments || hasValidCustomSplit) {
+let ledOffset = 0;
+for (let zoneIndex = 0; zoneIndex < zones.length; zoneIndex++) {
+const zone = zones[zoneIndex];
+const zoneCount = getZoneLedCount(zone);
+const customSplit = findCustomSplitForZone(splitsMap, zone, zoneIndex);
 
-	const zone = zones.length === 1 ? zones[0] : { type: 1, ledsCount: getControllerLedCount(controllerData) };
-	const map = buildZoneLedMap(controllerData, zone, 0);
-	state.ledPositions = map.positions;
-	device.setSize([map.width, map.height]);
-	device.setControllableLeds(map.names, map.positions);
-	return state;
+if (customSplit) {
+const splitSum = sumArray(customSplit);
+if (splitSum === zoneCount) {
+let splitOffset = 0;
+for (let s = 0; s < customSplit.length; s++) {
+const splitCount = customSplit[s];
+const splitZone = {
+name: (zone.name || ("Zone " + (zoneIndex + 1))) + " - Split " + (s + 1),
+type: 1,
+ledsCount: splitCount
+};
+const map = buildZoneLedMap(controllerData, splitZone, ledOffset + splitOffset);
+const subdeviceId = controllerData.id + "_" + sanitizeId((zone.name || ("Zone" + zoneIndex)) + "_Split" + (s + 1));
+device.createSubdevice(subdeviceId);
+device.setSubdeviceName(subdeviceId, splitZone.name);
+device.setSubdeviceSize(subdeviceId, map.width, map.height);
+device.setSubdeviceLeds(subdeviceId, map.names, map.positions);
+state.subdeviceMaps.push({
+id: subdeviceId,
+positions: map.positions
+});
+splitOffset += splitCount;
+}
+logFromDevice("Applied custom split [" + customSplit.join(", ") + "] to zone '" + (zone.name || (zoneIndex + 1)) + "'.");
+ledOffset += zoneCount;
+continue;
+} else {
+logFromDevice("Ignoring custom split [" + customSplit.join(", ") + "] for zone '" + (zone.name || (zoneIndex + 1)) + "': sum " + splitSum + " does not match zone LED count " + zoneCount + ".");
+}
+}
+
+if (zone.segments && zone.segments.length > 0) {
+const sortedSegs = zone.segments.slice().sort(function (a, b) {
+return (a.startIndex || 0) - (b.startIndex || 0);
+});
+for (let s = 0; s < sortedSegs.length; s++) {
+const seg = sortedSegs[s];
+const segCount = seg.ledsCount || 0;
+if (segCount <= 0) {
+continue;
+}
+const segZone = { name: seg.name, type: seg.type, ledsCount: segCount };
+const map = buildZoneLedMap(controllerData, segZone, ledOffset + (seg.startIndex || 0));
+const subdeviceId = controllerData.id + "_" + sanitizeId((zone.name || ("Zone" + zoneIndex)) + "_" + (seg.name || ("Seg" + s)));
+device.createSubdevice(subdeviceId);
+device.setSubdeviceName(subdeviceId, (zone.name ? zone.name + " - " : "") + (seg.name || ("Segment " + (s + 1))));
+device.setSubdeviceSize(subdeviceId, map.width, map.height);
+device.setSubdeviceLeds(subdeviceId, map.names, map.positions);
+state.subdeviceMaps.push({
+id: subdeviceId,
+positions: map.positions
+});
+}
+} else {
+const map = buildZoneLedMap(controllerData, zone, ledOffset);
+if (map.count > 0) {
+const subdeviceId = controllerData.id + "_" + sanitizeId(zone.name || ("Zone " + zoneIndex));
+device.createSubdevice(subdeviceId);
+device.setSubdeviceName(subdeviceId, zone.name || ("Zone " + (zoneIndex + 1)));
+device.setSubdeviceSize(subdeviceId, map.width, map.height);
+device.setSubdeviceLeds(subdeviceId, map.names, map.positions);
+state.subdeviceMaps.push({
+id: subdeviceId,
+positions: map.positions
+});
+}
+}
+ledOffset += zoneCount;
+}
+
+device.SetIsSubdeviceController(true);
+return state;
+}
+
+const zone = zones.length === 1 ? zones[0] : { type: 1, ledsCount: getControllerLedCount(controllerData) };
+const map = buildZoneLedMap(controllerData, zone, 0);
+state.ledPositions = map.positions;
+device.SetIsSubdeviceController(false);
+device.setSize([map.width, map.height]);
+device.setControllableLeds(map.names, map.positions);
+return state;
 }
 
 function buildZoneLedMap(controllerData, zone, ledOffset) {
