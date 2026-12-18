@@ -1,4 +1,4 @@
-// OpenRGB Bridge Relay (Version 0.6-sync)
+// OpenRGB Bridge Relay (Version 0.7.0)
 // ---------------------------------------------------------------------------
 // Companion service plugin for the OpenRGB Bridge addon on SignalRGB 2.5.86+.
 // Problem: "@SignalRGB/tcp" is unavailable in the device script context.
@@ -16,7 +16,7 @@ import tcp from "@SignalRGB/tcp";
 import udp from "@SignalRGB/udp";
 
 export function Name() { return "OpenRGB Bridge Relay"; }
-export function Version() { return "0.6-sync"; }
+export function Version() { return "0.7.0"; }
 export function Type() { return "network"; }
 export function Publisher() { return "OpenRGB Bridge (Patch)"; }
 export function Size() { return [1, 1]; }
@@ -457,6 +457,8 @@ export function DiscoveryService() {
 		this.modeSet = {};
 		this.rxBuffer = [];
 		this.protocolNegotiated = false;
+		this.zoneCache = {};
+		this.lastMetadataRequestAt = {};
 		this.nextConnectAt = Date.now() + 3000;
 		if (socket) {
 			try {
@@ -539,6 +541,11 @@ export function DiscoveryService() {
 		}
 		for (let i = 0; i < bytes.length; i++) {
 			this.rxBuffer.push(bytes[i]);
+		}
+		if (this.rxBuffer.length > 4 * 1024 * 1024) {
+			rlog("TCP receive buffer exceeded 4 MB; resetting buffer.");
+			this.rxBuffer = [];
+			return;
 		}
 
 		while (this.rxBuffer.length >= 16) {

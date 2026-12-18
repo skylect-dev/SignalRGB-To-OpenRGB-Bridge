@@ -70,8 +70,9 @@ const RELAY_HOST = "127.0.0.1";
 const RELAY_PORT = 46748;
 
 export function Name() { return "OpenRGB Bridge"; }
-export function Version() { return "2.0.2"; }
+export function Version() { return "2.1.0"; }
 export function Type() { return "network"; }
+export function DeviceType() { return "network"; }
 export function Publisher() { return "Fefe_du_973"; }
 export function Size() { return [1, 1]; }
 export function DefaultPosition() { return [0, 70]; }
@@ -244,7 +245,8 @@ function renderWithDebug() {
 	renderStates[stateKey] = state;
 
 	const now = Date.now();
-	if (!metadataSynced && now - lastMetadataQueryAt > 3000) {
+	const queryIntervalMs = metadataSynced ? METADATA_RESYNC_INTERVAL_MS : 3000;
+	if (now - lastMetadataQueryAt > queryIntervalMs) {
 		requestRelayMetadata(controller.openrgbIndex, false);
 	}
 	// Jede Sekunde einmal alles neu senden, damit der Dienst nach einem
@@ -277,6 +279,7 @@ function renderWithDebug() {
 // ---------------------------------------------------------------------------
 // Geraete-Seite des UDP-Relays (Farben + 2-Wege Zonen-/Segment-Metadaten-Sync)
 // ---------------------------------------------------------------------------
+const METADATA_RESYNC_INTERVAL_MS = 30000;
 let deviceRelaySocket = null;
 let deviceRelayPort = 0;
 let metadataSynced = false;
@@ -390,6 +393,9 @@ function onDeviceRelayMessage(value) {
 		return;
 	}
 
+	if (message.z.length === 0 && controller.zones && controller.zones.length > 0) {
+		return;
+	}
 	metadataSynced = true;
 	const prevSig = buildZonesSignature(controller.zones);
 	const nextSig = buildZonesSignature(message.z);
@@ -1775,7 +1781,7 @@ function buildSignalRgbLayout(controllerData) {
 					if (segCount <= 0) {
 						continue;
 					}
-					const segZone = { name: seg.name, type: seg.type, ledsCount: segCount };
+					const segZone = { name: seg.name, type: seg.type, ledsCount: segCount, matrix: seg.matrix };
 					const map = buildZoneLedMap(controllerData, segZone, ledOffset + (seg.startIndex || 0));
 					let subdeviceId = controllerData.id + "_" + sanitizeId((zone.name || ("Zone" + zoneIndex)) + "_" + (seg.name || ("Seg" + s)));
 					if (seenSubIds[subdeviceId]) {
@@ -2587,6 +2593,9 @@ function buildLookingForStatus() {
 }
 
 function readSetting(key, fallback) {
+	if (typeof service === "undefined" || !service || typeof service.getSetting !== "function") {
+		return fallback;
+	}
 	const value = service.getSetting(SETTINGS_GROUP, key);
 	if (value === undefined || value === null || value === "") {
 		return fallback;

@@ -1,146 +1,87 @@
 # SignalRGB To OpenRGB Bridge
 
-SignalRGB To OpenRGB Bridge is a SignalRGB addon that exposes devices supported by [OpenRGB](https://openrgb.org/) as controllable SignalRGB devices.
+SignalRGB To OpenRGB Bridge exposes devices supported by [OpenRGB](https://openrgb.org/) as controllable SignalRGB devices—including **SignalRGB 2.5.86+**, where `@SignalRGB/tcp` is unavailable in the device script context.
 
-Use it to fill support gaps in your setup: GPUs, keyboards, LED controllers, motherboard headers, custom Visual Map layouts, or any other device that works in OpenRGB but is not currently supported directly by SignalRGB.
+It pairs two lightweight plugins over a local **2-way UDP relay** (`127.0.0.1:46748`):
 
-[![Add To SignalRGB](https://marketplace.signalrgb.com/resources/add-extension-256.png "Add to My SignalRGB Installation")](https://srgbmods.net/s?p=addon/install?url=https://github.com/Fefedu973/SignalRGB-To-OpenRGB-Bridge)
+- **`OpenRGBBridge.js`** (`v2.1.0`) — SignalRGB device/UI plugin that registers OpenRGB controllers, builds subdevices (including native OpenRGB Zone Editor segments), and streams canvas colors over UDP.
+- **`OpenRGBRelay.js`** (`v0.7.0`) — Companion service plugin that owns the TCP connection to OpenRGB's SDK server (`127.0.0.1:6742`), negotiates protocol v4+/v5, forwards LED frames, and syncs live zone/segment metadata back over UDP.
 
 ## Features
 
-- Sync OpenRGB devices with the current SignalRGB canvas and effects.
-- Select only the OpenRGB devices you want SignalRGB to control.
-- Multiple OpenRGB devices can be used at the same time.
-- Per-LED color streaming is supported when the OpenRGB device supports Direct/Custom mode.
-- Multi-zone and matrix devices are exposed as SignalRGB subdevices.
-- Custom shapes from the OpenRGB Visual Map Plugin can be selected and controlled.
-- Large LED devices are sent over binary TCP packets instead of HTTP URLs.
-- OpenRGB SDK protocol versions up to v5 are supported.
-
-This addon does not add native SignalRGB support for every RGB device. It can only control devices that OpenRGB already detects and supports.
+- Works on **SignalRGB 2.5.86+** using the local UDP ↔ TCP relay architecture.
+- **Automatic native OpenRGB segment sync** — Segments configured in OpenRGB's Zone Editor (protocol v4+) automatically become individual SignalRGB subdevices with accurate LED offsets. No hardcoded device names or manual split textboxes.
+- Live layout updates when OpenRGB broadcasts `deviceListUpdated` (command `100`), plus a lightweight background re-sync every 30 seconds for OpenRGB versions that don't emit command `100` on segment edits.
+- Multiple OpenRGB controllers, multi-zone devices, and 2D matrix zones supported simultaneously.
+- Defensive empty-zone protection so a partial or malformed reply cannot wipe an active layout.
+- Unique subdevice ID deduplication when multiple segments in a zone share the same name.
+- OpenRGB SDK protocol support up to **v5** (compatible with OpenRGB `server v6+` through protocol negotiation).
 
 ## Requirements
 
-- SignalRGB with addon TCP/network module support.
-- OpenRGB installed and running.
-- The OpenRGB SDK server enabled.
-
-Default OpenRGB SDK endpoint:
-
-```text
-Host: 127.0.0.1
-Port: 6742
-```
+- SignalRGB 2.5.86+ (or earlier versions with addon UDP/TCP support).
+- [OpenRGB](https://openrgb.org/) installed and running with the **SDK Server** enabled (`127.0.0.1:6742` by default).
 
 ## Installation
 
-1. Click the `Add To Installation` button above.
-2. Accept the SignalRGB install prompt.
-3. Open SignalRGB.
-4. Go to `Third Party Services`.
-5. Open `OpenRGB Bridge`.
-6. Start OpenRGB and make sure the SDK server is online.
-7. In the addon UI, keep `127.0.0.1:6742` unless you changed OpenRGB's SDK host or port.
-8. Click `Refresh`.
-9. Select the OpenRGB devices you want to control from SignalRGB.
+1. Download **`OpenRGBBridge.js`**, **`OpenRGBBridge.qml`**, and **`OpenRGBRelay.js`** from this repository.
+2. Copy all three files into your SignalRGB Plugins folder (`%USERPROFILE%\Documents\WhirlwindFX\Plugins\`, or your custom addon folder).
+3. Restart SignalRGB.
+4. In OpenRGB, go to **Settings → General Settings**, enable **Start Server**, and verify the **SDK Server** tab shows it running on `127.0.0.1:6742`.
+5. In SignalRGB, confirm both **OpenRGB Bridge** and **OpenRGB Bridge Relay** are active under **Third Party Services**.
 
-Selected devices are saved and re-added on the next SignalRGB launch.
+> **Tip:** Both `OpenRGBBridge.js` and `OpenRGBRelay.js` must be installed together on SignalRGB 2.5.86+. Without `OpenRGBRelay.js`, the bridge has no TCP access to reach OpenRGB.
 
-## OpenRGB Setup
+## Using OpenRGB Zone Segments
 
-Install OpenRGB from the [official releases page](https://openrgb.org/releases.html), then configure it before using the addon:
+1. Open your device in OpenRGB and open the **Zone Editor**.
+2. Add or resize segments as needed and click **OK**.
+3. Save your OpenRGB profile if you want the segments to persist across restarts.
+4. In SignalRGB, `OpenRGBRelay.js` fetches the live zone and segment layout and sends it to `OpenRGBBridge.js` over UDP—each segment appears automatically as its own subdevice (`Zone - Segment`).
 
-1. Launch OpenRGB.
-2. Open `Settings > General Settings`.
-3. Enable `Start Server`.
-4. Optional, but recommended: enable `Start at Login`, `Start Minimized`, and `Minimize On Close`.
-5. Open the `SDK Server` tab and confirm the server is online.
-6. Disable any devices you do not want OpenRGB to control in `Settings > Supported Devices`, then apply changes and restart OpenRGB if needed.
+If OpenRGB emits `deviceListUpdated` after editing segments, SignalRGB rebuilds immediately; otherwise the 30-second background re-sync picks up the change without requiring a restart.
 
-## Custom LED Layouts
+## Custom 2D Layouts (Optional)
 
-For devices with unusual LED positions, such as fans, strips, headers, or non-rectangular devices, use the [OpenRGB Visual Map Plugin](https://openrgb.org/plugins.html).
-
-Recommended flow:
-
-1. Install the OpenRGB Visual Map Plugin from OpenRGB's plugin page.
-2. Open the Visual Map tab in OpenRGB.
-3. Add the device you want to reshape.
-4. Use `Auto Resize`, then edit the shape or LED positions.
-5. Save the visual map.
-6. Register the mapped controller.
-7. Return to the addon, click `Refresh`, and select the mapped controller instead of the original one.
-
-If you change OpenRGB device order, add new devices, or change Visual Map layouts, click `Delete All` in the addon and select your devices again.
-
-## Shutdown Color
-
-The addon can send SignalRGB's shutdown color while SignalRGB and OpenRGB are still running. During a full PC shutdown, Windows may close SignalRGB, OpenRGB, or the SDK connection before the final color packet is sent.
-
-For reliable power-off lighting, configure an OpenRGB shutdown profile:
-
-1. In OpenRGB, create a profile named `shutdown-profile`.
-2. Configure it with the lighting you want after shutdown.
-3. In `Settings > General Settings`, enable `Set Profile on Exit`.
-4. Select `shutdown-profile`.
-5. Save the profile.
-
-This OpenRGB profile is independent from SignalRGB's shutdown color setting.
-
-## How It Works
-
-The addon implements the OpenRGB SDK protocol directly in `OpenRGBBridge.js`. It connects to the SDK server, reads controller data, registers selected controllers in SignalRGB, sends OpenRGB's `SETCUSTOMMODE` command for controlled devices, and sends `UPDATELEDS` packets during rendering.
-
-The addon does not pick a mode by name from the device mode list. It uses the SDK `SETCUSTOMMODE` command, which asks OpenRGB to put the target controller in its SDK-controlled Custom/Direct mode when the device supports it.
-
-Device identity is based on OpenRGB metadata such as vendor, name, serial, and location. If OpenRGB exposes identical devices without stable serial/location data, you may need to reselect them after the OpenRGB device list changes.
+For non-rectangular or custom-arranged LEDs (fans, rings, strips), you can also use the [OpenRGB Visual Map Plugin](https://openrgb.org/plugins.html) to register a mapped controller in OpenRGB, then select it in the bridge.
 
 ## Troubleshooting
 
-### I do not see a "Network" section in SignalRGB
+### Check the right SignalRGB Console log
 
-Recent SignalRGB versions show addons like this under `Third Party Services`.
+SignalRGB keeps separate logs for each plugin:
 
-### No devices appear
+- **`OpenRGB Bridge Relay`** — TCP connection status, protocol negotiation (`Negotiated OpenRGB protocol v5 ...`), and parsed zones/segments (`Controller #0 (...): 3 zone(s) [...]`).
+- **`OpenRGB Bridge`** — UDP socket binding (`46749–46948`), frame sending, and synced layout rebuilds (`Synced X zone(s) (Y total segment(s)) from OpenRGB relay ...`).
 
-- Confirm OpenRGB is running.
-- Confirm the OpenRGB SDK server is enabled and online.
-- Confirm the host and port in the addon match the OpenRGB SDK Server tab.
-- Click `Refresh`.
-- If OpenRGB recently detected new devices, click `Rescan`, then `Refresh`.
+### Segments don't show up
 
-### Devices appear but colors do not change
+- Confirm **OpenRGB Bridge Relay** shows version **`0.7.0`** (or `0.6-sync`+) and reports your zones with `(N seg)`.
+- Confirm OpenRGB's SDK Server is online and running a build supporting protocol v4+ (required for segments).
+- Wait up to 30 seconds after editing segments in OpenRGB, or restart SignalRGB to trigger an immediate sync.
 
-- Make sure no other RGB software is controlling the same device.
-- Make sure the device supports Direct or Custom mode in OpenRGB.
-- Try `Delete All`, then select the device again.
-- Check the SignalRGB plugin console for OpenRGB TCP errors.
+### Devices appear but colors don't change
 
-### Colors freeze or devices stop matching
+- Ensure no other RGB software is controlling the same device.
+- Confirm the device supports **Direct / Custom** mode in OpenRGB.
+- Check the **OpenRGB Bridge Relay** console for TCP errors.
 
-OpenRGB can change controller indexes after devices are added, removed, disabled, or remapped. Click `Delete All`, then `Refresh`, and select the devices again.
+## Development & Validation
 
-## Development
+Key files:
 
-This repository is a SignalRGB addon. The important files are:
+- `OpenRGBBridge.js` — Device plugin, subdevice/segment layout builder, UDP frame sender and metadata sync receiver.
+- `OpenRGBRelay.js` — Companion TCP/UDP relay service with OpenRGB SDK protocol v4+/v5 parsing.
+- `OpenRGBBridge.qml` — Settings interface.
+- `tools/validate-openrgb-codec.cjs` — Binary packet encoder checks.
+- `tools/validate-relay-sync.cjs` — End-to-end 2-way UDP/TCP sync regression tests (multi-mode payloads with colors, multiple controllers, matrix zones, duplicate segment names, empty-zone guard, chunked TCP streams, and live `CMD 100` updates).
 
-- `OpenRGBBridge.js`: addon runtime, OpenRGB TCP client, codec, discovery, and rendering.
-- `OpenRGBBridge.qml`: settings UI.
-- `signalbridge.png`: addon image asset.
-- `tools/validate-openrgb-codec.cjs`: packet encoder validation.
-
-No `node_modules` directory or generated server binary should be committed.
-
-Run the local codec check with:
+Run validation tests with:
 
 ```bash
 npm run validate
 ```
 
-## Known Issues
+## Credits
 
-### Some large OpenRGB controllers may be skipped during refresh
-
-Some controllers with a large LED count or large zone/matrix payload can fail to load through SignalRGB's TCP addon transport even though OpenRGB itself still detects them. The addon keeps discovery simple: it reads controllers one by one and skips a controller after a timeout so one problematic device does not block the entire list.
-
-This issue has been solved. If this is still dosen't work, make sure that your SignalRGB install is up to date
+Forked from [Fefedu973/SignalRGB-To-OpenRGB-Bridge](https://github.com/Fefedu973/SignalRGB-To-OpenRGB-Bridge), extended with SignalRGB 2.5.86+ UDP relay support and automatic native OpenRGB zone segment syncing.

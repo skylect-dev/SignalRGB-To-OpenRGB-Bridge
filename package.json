@@ -1,9 +1,9 @@
 {
   "name": "signalrgb-to-openrgb-bridge",
-  "version": "2.0.2",
+  "version": "2.1.0",
   "private": true,
-  "description": "SignalRGB addon that controls OpenRGB SDK devices directly over TCP.",
+  "description": "SignalRGB 2.5.86+ addon and UDP relay for controlling OpenRGB SDK devices with automatic native zone segment sync.",
   "scripts": {
-    "validate": "node tools/validate-openrgb-codec.cjs && node tools/validate-openrgb-device-state.cjs"
+    "validate": "node tools/validate-openrgb-codec.cjs && node tools/validate-relay-sync.cjs"
   }
 }
