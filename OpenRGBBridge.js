@@ -1,4 +1,4 @@
-﻿// VERSION 3: In SignalRGB 2.5.86 ist "@SignalRGB/tcp" im Geraete-Kontext nicht verfuegbar
+// VERSION 3: In SignalRGB 2.5.86 ist "@SignalRGB/tcp" im Geraete-Kontext nicht verfuegbar
 // ("@SignalRGB/tcp#module unavailable"). Ein fester Import laesst dort das ganze Skript
 // scheitern. Darum: UDP (laeuft in beiden Kontexten, siehe andere 2.5.8x-Addons) fest
 // importieren, TCP nur im Dienst-Kontext nachladen. Das Geraet schickt seine Farben per
@@ -70,9 +70,8 @@ const RELAY_HOST = "127.0.0.1";
 const RELAY_PORT = 46748;
 
 export function Name() { return "OpenRGB Bridge"; }
-export function Version() { return "2.1.0"; }
+export function Version() { return "2.1.1"; }
 export function Type() { return "network"; }
-export function DeviceType() { return "network"; }
 export function Publisher() { return "Fefe_du_973"; }
 export function Size() { return [1, 1]; }
 export function DefaultPosition() { return [0, 70]; }
@@ -440,7 +439,7 @@ export function Shutdown() {
 	const stateKey = getRenderStateKey(controller);
 	delete renderStates[stateKey];
 
-	const rgb = hexToRgb(shutdownColor);
+	const rgb = hexToRgb(typeof shutdownColor !== "undefined" ? shutdownColor : "#009bde");
 	const devices = controller.devices || [controller];
 	for (let i = 0; i < devices.length; i++) {
 		sendRelayFrame(devices[i].openrgbIndex, fillColors(getControllerLedCount(devices[i]), rgb));
@@ -1940,8 +1939,8 @@ function collectFrameColors(state) {
 }
 
 function resolveColor(canvasReader) {
-	if (LightingMode === "Forced") {
-		return hexToRgb(forcedColor);
+	if (typeof LightingMode !== "undefined" && LightingMode === "Forced") {
+		return hexToRgb(typeof forcedColor !== "undefined" ? forcedColor : "#009bde");
 	}
 
 	return normalizeColor(canvasReader());
