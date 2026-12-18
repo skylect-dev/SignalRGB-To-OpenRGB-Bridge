@@ -82,8 +82,178 @@ return [
 { property: "shutdownColor", group: "lighting", label: "Shutdown Color", min: "0", max: "360", type: "color", default: "#009bde" },
 { property: "LightingMode", group: "lighting", label: "Lighting Mode", type: "combobox", values: ["Canvas", "Forced"], default: "Canvas" },
 { property: "forcedColor", group: "lighting", label: "Forced Color", min: "0", max: "360", type: "color", default: "#009bde" },
-{ property: "zoneSplits", group: "settings", label: "Zone Splits (Zone:a,b; Zone2:c,d)", type: "textfield", default: "" }
+{ property: "splitTargetZone", group: "settings", label: "Zone to Split", type: "combobox", values: ["(Loading zones...)"], default: "(Loading zones...)" },
+{ property: "splitCounts", group: "settings", label: "Split Counts (e.g. 2,6,12,6,2)", type: "textfield", default: "" },
+{ property: "zoneSplits", group: "settings", label: "Saved Splits (Advanced)", type: "textfield", default: "" }
 ];
+}
+
+let isSyncingSplitUi = false;
+
+function getZoneLabel(zone, zoneIndex) {
+const name = (zone && zone.name) ? String(zone.name).trim() : ("Zone " + (zoneIndex + 1));
+const count = getZoneLedCount(zone);
+return (zoneIndex + 1) + ": " + name + " (" + count + " LEDs)";
+}
+
+function getZoneKeyFromLabel(label) {
+const text = String(label || "").trim();
+const match = /^(\d+):/.exec(text);
+if (match) {
+return match[1];
+}
+return text.toLowerCase();
+}
+
+function serializeZoneSplits(splitsMap) {
+const parts = [];
+const keys = Object.keys(splitsMap || {});
+for (let i = 0; i < keys.length; i++) {
+const k = keys[i];
+const arr = splitsMap[k];
+if (arr && arr.length > 0) {
+parts.push(k + ":" + arr.join(","));
+}
+}
+return parts.join("; ");
+}
+
+function refreshZoneSplitUi(controllerData) {
+if (!controllerData || !controllerData.zones || controllerData.zones.length === 0) {
+return;
+}
+if (typeof device === "undefined" || !device || typeof device.addProperty !== "function") {
+return;
+}
+const labels = controllerData.zones.map(function (z, idx) {
+return getZoneLabel(z, idx);
+});
+const currentLabel = (typeof splitTargetZone !== "undefined" && labels.indexOf(splitTargetZone) >= 0)
+? splitTargetZone
+: labels[0];
+
+isSyncingSplitUi = true;
+try {
+device.addProperty({
+property: "splitTargetZone",
+group: "settings",
+label: "Zone to Split",
+type: "combobox",
+values: labels,
+default: currentLabel
+});
+const splitsMap = parseZoneSplits(typeof zoneSplits !== "undefined" ? zoneSplits : "");
+const zoneIndex = Math.max(0, labels.indexOf(currentLabel));
+const existing = findCustomSplitForZone(splitsMap, controllerData.zones[zoneIndex], zoneIndex);
+device.addProperty({
+property: "splitCounts",
+group: "settings",
+label: "Split Counts (e.g. 2,6,12,6,2)",
+type: "textfield",
+default: existing ? existing.join(",") : ""
+});
+} catch (e) {
+dbg("refreshZoneSplitUi note: " + String(e));
+} finally {
+isSyncingSplitUi = false;
+}
+}
+
+export function onsplitTargetZoneChanged() {
+if (isSyncingSplitUi || typeof controller === "undefined" || !controller || !controller.zones) {
+return;
+}
+const splitsMap = parseZoneSplits(typeof zoneSplits !== "undefined" ? zoneSplits : "");
+const labels = controller.zones.map(function (z, idx) {
+return getZoneLabel(z, idx);
+});
+const selectedIdx = labels.indexOf(splitTargetZone);
+if (selectedIdx < 0) {
+return;
+}
+const existing = findCustomSplitForZone(splitsMap, controller.zones[selectedIdx], selectedIdx);
+if (typeof device !== "undefined" && device && typeof device.addProperty === "function") {
+isSyncingSplitUi = true;
+try {
+device.addProperty({
+property: "splitCounts",
+group: "settings",
+label: "Split Counts (e.g. 2,6,12,6,2)",
+type: "textfield",
+default: existing ? existing.join(",") : ""
+});
+} catch (_) {
+} finally {
+isSyncingSplitUi = false;
+}
+}
+}
+
+export function onsplitCountsChanged() {
+if (isSyncingSplitUi || typeof controller === "undefined" || !controller || !controller.zones) {
+return;
+}
+const splitsMap = parseZoneSplits(typeof zoneSplits !== "undefined" ? zoneSplits : "");
+const labels = controller.zones.map(function (z, idx) {
+return getZoneLabel(z, idx);
+});
+const selectedIdx = labels.indexOf(splitTargetZone);
+const zoneIndex = selectedIdx >= 0 ? selectedIdx : 0;
+const zone = controller.zones[zoneIndex];
+if (!zone) {
+return;
+}
+const zoneKey = (zone.name && String(zone.name).trim()) ? String(zone.name).trim().toLowerCase() : String(zoneIndex + 1);
+const raw = String(typeof splitCounts !== "undefined" ? splitCounts : "").trim();
+
+if (!raw) {
+delete splitsMap[zoneKey];
+delete splitsMap[String(zoneIndex + 1)];
+} else {
+const parts = raw.split(",");
+const counts = [];
+let valid = true;
+for (let i = 0; i < parts.length; i++) {
+const n = parseInt(parts[i].trim(), 10);
+if (isNaN(n) || n <= 0) {
+valid = false;
+break;
+}
+counts.push(n);
+}
+if (!valid || counts.length === 0) {
+dbg("Invalid split counts '" + raw + "' for zone " + getZoneLabel(zone, zoneIndex) + ".");
+return;
+}
+const expected = getZoneLedCount(zone);
+const actual = sumArray(counts);
+if (actual !== expected) {
+dbg("Split counts [" + counts.join(",") + "] sum to " + actual + ", but " + getZoneLabel(zone, zoneIndex) + " has " + expected + " LEDs.");
+return;
+}
+delete splitsMap[String(zoneIndex + 1)];
+splitsMap[zoneKey] = counts;
+}
+
+const serialized = serializeZoneSplits(splitsMap);
+zoneSplits = serialized;
+if (typeof device !== "undefined" && device && typeof device.addProperty === "function") {
+try {
+device.addProperty({
+property: "zoneSplits",
+group: "settings",
+label: "Saved Splits (Advanced)",
+type: "textfield",
+default: serialized
+});
+} catch (_) {
+}
+}
+
+const stateKey = getRenderStateKey(controller);
+clearExistingSubdevices(renderStates[stateKey]);
+renderStates[stateKey] = buildSignalRgbLayout(controller);
+dbg("Updated split for " + getZoneLabel(zone, zoneIndex) + " -> " + (raw || "default") + ".");
 }
 
 export function onzoneSplitsChanged() {
@@ -1621,7 +1791,7 @@ function setCustomModesForState(client, state) {
 }
 
 // ---------------------------------------------------------------------------
-// Custom Zone Splits (Settings tab "zoneSplits" textfield)
+// Custom Zone Splits (Settings tab "splitTargetZone" + "splitCounts" / "zoneSplits")
 // Format: "ZoneName:a,b; 2:c,d" (case-insensitive zone name or 1-based index)
 // ---------------------------------------------------------------------------
 function parseZoneSplits(raw) {
@@ -1711,6 +1881,8 @@ function buildSignalRgbLayout(controllerData) {
 const zones = controllerData.zones || [];
 const rawSplits = typeof zoneSplits !== "undefined" ? zoneSplits : "";
 const splitsMap = parseZoneSplits(rawSplits);
+
+refreshZoneSplitUi(controllerData);
 
 logFromDevice("Layout for " + (controllerData.name || controllerData.id) + ": " + zones.length + " zone(s) [" + zones.map(function (z, idx) {
 return (idx + 1) + ":" + (z.name || "?") + " type" + z.type + " (" + getZoneLedCount(z) + " LEDs" + (z.segments && z.segments.length > 0 ? ", " + z.segments.length + " segments" : "") + ")";
